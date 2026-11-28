@@ -68,7 +68,7 @@ async function getFFmpeg(onLog?: (msg: string) => void): Promise<FFmpeg> {
     });
   }
   if (!ffmpegLoaded) {
-    const baseURL = `${window.location.origin}/ffmpeg`;
+    const baseURL = new URL('ffmpeg', document.baseURI).href.replace(/\/$/, '');
     await ffmpegInstance.load({
       coreURL: `${baseURL}/ffmpeg-core.js`,
       wasmURL: `${baseURL}/ffmpeg-core.wasm`,
