@@ -65,7 +65,7 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
   onBackToStudio,
 }) => {
   const [rightTab, setRightTab] = useState<'subtitles' | 'style' | 'export'>('subtitles');
-  const [selectedFormat, setSelectedFormat] = useState<ExportFormat>('mp4');
+  const [selectedFormat, setSelectedFormat] = useState<ExportFormat>('webm');
   const [selectedQuality, setSelectedQuality] = useState<ExportQuality>('high');
   const [burnSubtitles, setBurnSubtitles] = useState(true);
 
@@ -253,8 +253,19 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
     triggerBlobDownload(blob, `${base}.${kind}`);
   };
 
-  const handleExport = async () => {
+  const handleExport = async (override?: {
+    format?: ExportFormat;
+    quality?: ExportQuality;
+    burn?: boolean;
+  }) => {
     if (!activeTake || isExporting) return;
+    const fmt = override?.format ?? selectedFormat;
+    const qual = override?.quality ?? selectedQuality;
+    const shouldBurn =
+      (override?.burn ?? burnSubtitles) &&
+      activeTake.subtitles.length > 0 &&
+      activeTake.subtitleStyle.enabled;
+
     setIsExporting(true);
     setProgressPct(2);
     setProgressLabel('Iniciando exportación...');
@@ -264,23 +275,20 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
     try {
       const result = await exportTakeToFormat(
         activeTake,
-        selectedFormat,
-        selectedQuality,
+        fmt,
+        qual,
         (pct, label) => {
           setProgressPct(pct);
           setProgressLabel(label);
         },
         {
-          burnSubtitles:
-            burnSubtitles &&
-            activeTake.subtitles.length > 0 &&
-            activeTake.subtitleStyle.enabled,
+          burnSubtitles: shouldBurn,
         }
       );
       triggerBlobDownload(result.blob, result.filename);
       setLastSuccessMsg(
         result.directCopy
-          ? `Descargado directamente como ${result.filename}`
+          ? `Descarga instantánea completada: ${result.filename}`
           : `Archivo exportado: ${result.filename} (${formatBytes(result.blob.size)})`
       );
     } catch (err) {
@@ -289,7 +297,7 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
           ? err.message
           : 'No se pudo completar la conversión del vídeo.';
       setExportError(
-        `Error al exportar a ${selectedFormat.toUpperCase()}: ${message}`
+        `Error al exportar a ${fmt.toUpperCase()}: ${message}`
       );
     } finally {
       setIsExporting(false);
@@ -704,37 +712,52 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
             <div className="space-y-6">
               <div>
                 <h2 className="font-display text-base font-semibold text-slate-100">
-                  Exportación directa
+                  Exportación de vídeo
                 </h2>
                 <p className="mt-1 text-xs text-slate-400 leading-relaxed">
-                  Al exportar se incrustarán los subtítulos editados con sus estilos, fuentes, degradados y efectos directamente en el archivo final.
+                  {burnSubtitles && activeTake.subtitles.length > 0 && activeTake.subtitleStyle.enabled
+                    ? 'Al incrustar subtítulos se renderiza cada fotograma con aceleración por GPU (WebCodecs) para incluir tus estilos y efectos.'
+                    : 'Sin incrustación en los píxeles, el formato nativo WebM se descarga al instante sin recodificar.'}
                 </p>
               </div>
 
               {/* Burn-in Subtitles Option */}
-              <div className="p-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-xs font-semibold text-slate-200">
-                    Incrustar subtítulos al exportar
-                  </p>
-                  <p className="text-[11px] text-slate-400 mt-0.5">
-                    {activeTake.subtitles.length > 0
-                      ? `${activeTake.subtitles.length} bloques listos para renderizar.`
-                      : 'No hay subtítulos en esta toma.'}
-                  </p>
+              <div className="p-3.5 rounded-lg border border-white/[0.08] bg-white/[0.02] space-y-2">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-semibold text-slate-200">
+                      Incrustar subtítulos al exportar
+                    </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      {activeTake.subtitles.length > 0
+                        ? `${activeTake.subtitles.length} bloques · ${
+                            burnSubtitles && activeTake.subtitleStyle.enabled
+                              ? 'Renderizado por GPU'
+                              : 'Desactivado (descarga rápida)'
+                          }`
+                        : 'No hay subtítulos en esta toma.'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={activeTake.subtitles.length === 0 || isExporting}
+                    onClick={() => setBurnSubtitles((v) => !v)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
+                      burnSubtitles && activeTake.subtitles.length > 0
+                        ? 'bg-blue-600 text-white'
+                        : 'bg-white/[0.06] text-slate-400 border border-white/[0.08]'
+                    }`}
+                  >
+                    {burnSubtitles && activeTake.subtitles.length > 0 ? 'Sí' : 'No'}
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  disabled={activeTake.subtitles.length === 0 || isExporting}
-                  onClick={() => setBurnSubtitles((v) => !v)}
-                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors cursor-pointer disabled:opacity-40 ${
-                    burnSubtitles && activeTake.subtitles.length > 0
-                      ? 'bg-blue-600 text-white'
-                      : 'bg-white/[0.06] text-slate-400 border border-white/[0.08]'
-                  }`}
-                >
-                  {burnSubtitles && activeTake.subtitles.length > 0 ? 'Sí' : 'No'}
-                </button>
+                {activeTake.subtitles.length > 0 &&
+                  burnSubtitles &&
+                  activeTake.subtitleStyle.enabled && (
+                    <p className="text-[11px] text-slate-400 leading-snug pt-1 border-t border-white/[0.06]">
+                      Incrustar texto estilizado reescribe el vídeo fotograma a fotograma. Si prefieres descarga inmediata, desactiva esta opción o exporta el archivo .SRT/.VTT aparte.
+                    </p>
+                  )}
               </div>
 
               {/* Format Selection */}
@@ -837,7 +860,7 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
               <button
                 type="button"
                 disabled={!activeTake || isExporting}
-                onClick={handleExport}
+                onClick={() => handleExport()}
                 className="w-full inline-flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:bg-white/[0.08] disabled:text-slate-500 text-sm font-semibold text-white transition-colors cursor-pointer"
               >
                 {isExporting ? (
@@ -852,6 +875,26 @@ export const LibraryExportView: React.FC<LibraryExportViewProps> = ({
                   </>
                 )}
               </button>
+
+              {activeTake.subtitles.length > 0 &&
+                burnSubtitles &&
+                activeTake.subtitleStyle.enabled &&
+                !isExporting && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleExport({
+                        format: activeTake.mimeType.includes('mp4') ? 'mp4' : 'webm',
+                        quality: 'high',
+                        burn: false,
+                      })
+                    }
+                    className="w-full inline-flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.08] text-xs font-medium text-slate-300 transition-colors cursor-pointer"
+                  >
+                    Descarga instantánea sin incrustar (
+                    {activeTake.mimeType.includes('mp4') ? '.mp4' : '.webm'})
+                  </button>
+                )}
             </div>
           </div>
         )}
