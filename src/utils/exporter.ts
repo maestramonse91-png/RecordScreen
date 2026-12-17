@@ -1,6 +1,13 @@
 import { FFmpeg } from '@ffmpeg/ffmpeg';
 import { fetchFile } from '@ffmpeg/util';
-import type { ExportFormat, ExportQuality, RecordedTake } from '../types/studio';
+import type {
+  ExportFormat,
+  ExportQuality,
+  RecordedTake,
+  SubtitleSegment,
+  SubtitleStyleConfig,
+} from '../types/studio';
+import { renderSubtitlesOnCanvas } from './subtitleRenderer';
 
 export interface ExportFormatInfo {
   id: ExportFormat;
@@ -106,11 +113,149 @@ export function triggerBlobDownload(blob: Blob, filename: string): void {
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
 
+async function burnSubtitlesIntoBlob(
+  sourceBlob: Blob,
+  width: number,
+  height: number,
+  durationMs: number,
+  hasAudio: boolean,
+  segments: SubtitleSegment[],
+  style: SubtitleStyleConfig,
+  onProgress: (percent: number, stageLabel: string) => void
+): Promise<{ blob: Blob; mimeType: string }> {
+  const url = URL.createObjectURL(sourceBlob);
+  const video = document.createElement('video');
+  video.src = url;
+  video.playsInline = true;
+  video.preload = 'auto';
+  video.muted = !hasAudio;
+
+  let audioCtx: AudioContext | null = null;
+  let rafId = 0;
+  let intervalId = 0;
+
+  try {
+    await new Promise<void>((resolve, reject) => {
+      video.onloadeddata = () => resolve();
+      video.onerror = () => reject(new Error('No se pudo leer el vídeo para incrustar subtítulos.'));
+    });
+
+    const w = Math.max(2, width % 2 === 0 ? width : width - 1);
+    const h = Math.max(2, height % 2 === 0 ? height : height - 1);
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('No se pudo crear el lienzo de exportación.');
+    }
+
+    // Ensure Google Fonts are ready before drawing
+    if (document.fonts?.ready) {
+      await document.fonts.ready;
+    }
+
+    const canvasStream = canvas.captureStream(30);
+    const tracks: MediaStreamTrack[] = [...canvasStream.getVideoTracks()];
+
+    if (hasAudio) {
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      audioCtx = new AudioCtx();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume();
+      }
+      const sourceNode = audioCtx.createMediaElementSource(video);
+      const destNode = audioCtx.createMediaStreamDestination();
+      sourceNode.connect(destNode);
+      destNode.stream.getAudioTracks().forEach((t) => tracks.push(t));
+    }
+
+    const combinedStream = new MediaStream(tracks);
+    const mimeType = pickBestRecorderMimeType();
+    const recorder = new MediaRecorder(combinedStream, {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 10_000_000,
+    });
+    const chunks: BlobPart[] = [];
+    recorder.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) {
+        chunks.push(e.data);
+      }
+    };
+
+    const effectiveDurSec =
+      Number.isFinite(video.duration) && video.duration > 0
+        ? video.duration
+        : Math.max(0.5, durationMs / 1000);
+
+    const drawCurrent = () => {
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(video, 0, 0, w, h);
+      renderSubtitlesOnCanvas(ctx, w, h, segments, video.currentTime * 1000, style);
+    };
+
+    video.currentTime = 0;
+    drawCurrent();
+
+    const completedPromise = new Promise<Blob>((resolve) => {
+      recorder.onstop = () => {
+        const finalMime = recorder.mimeType || mimeType || 'video/webm';
+        resolve(new Blob(chunks, { type: finalMime }));
+      };
+    });
+
+    recorder.start(250);
+    await video.play();
+
+    const tick = () => {
+      if (video.ended || video.paused) return;
+      drawCurrent();
+      const pct = Math.max(2, Math.min(98, Math.round((video.currentTime / effectiveDurSec) * 100)));
+      onProgress(pct, `Incrustando subtítulos (${Math.round(video.currentTime)} / ${Math.round(effectiveDurSec)} s)...`);
+      rafId = window.requestAnimationFrame(tick);
+    };
+    rafId = window.requestAnimationFrame(tick);
+
+    intervalId = window.setInterval(() => {
+      if (document.hidden && !video.ended && !video.paused) {
+        drawCurrent();
+      }
+    }, 33);
+
+    await new Promise<void>((resolve) => {
+      video.onended = () => resolve();
+    });
+
+    drawCurrent();
+    if (recorder.state !== 'inactive') {
+      recorder.stop();
+    }
+
+    const bakedBlob = await completedPromise;
+    return {
+      blob: bakedBlob,
+      mimeType: bakedBlob.type || mimeType || 'video/webm',
+    };
+  } finally {
+    window.cancelAnimationFrame(rafId);
+    window.clearInterval(intervalId);
+    video.pause();
+    video.removeAttribute('src');
+    URL.revokeObjectURL(url);
+    if (audioCtx) {
+      void audioCtx.close();
+    }
+  }
+}
+
 export async function exportTakeToFormat(
   take: RecordedTake,
   format: ExportFormat,
   quality: ExportQuality,
-  onProgress: (percent: number, stageLabel: string) => void
+  onProgress: (percent: number, stageLabel: string) => void,
+  options?: { burnSubtitles?: boolean }
 ): Promise<{ blob: Blob; filename: string; directCopy: boolean }> {
   const safeBase = take.title
     .toLowerCase()
@@ -120,20 +265,54 @@ export async function exportTakeToFormat(
   const formatMeta = EXPORT_FORMATS.find((f) => f.id === format)!;
   const filename = `${safeBase}.${formatMeta.extension}`;
 
-  const isSourceWebm = take.mimeType.includes('webm');
-  const isSourceMp4 = take.mimeType.includes('mp4');
+  const shouldBurnSubtitles =
+    Boolean(options?.burnSubtitles) &&
+    take.subtitles.length > 0 &&
+    take.subtitleStyle.enabled;
 
-  // Instant zero-reencode download when format natively matches recorded stream & high quality selected
-  if (quality === 'high' && ((format === 'webm' && isSourceWebm) || (format === 'mp4' && isSourceMp4))) {
-    onProgress(100, 'Descarga directa lista');
-    return { blob: take.blob, filename, directCopy: true };
+  let workingBlob = take.blob;
+  let workingMime = take.mimeType;
+
+  const willDirectCopyAfterBurn =
+    quality === 'high' &&
+    ((format === 'webm' && workingMime.includes('webm')) ||
+      (format === 'mp4' && workingMime.includes('mp4')));
+
+  if (shouldBurnSubtitles) {
+    const burnWeight = willDirectCopyAfterBurn ? 0.96 : 0.45;
+    const baked = await burnSubtitlesIntoBlob(
+      take.blob,
+      take.width,
+      take.height,
+      take.durationMs,
+      take.hasAudio,
+      take.subtitles,
+      { ...take.subtitleStyle, enabled: true },
+      (pct, stage) => {
+        onProgress(Math.max(2, Math.round(pct * burnWeight)), stage);
+      }
+    );
+    workingBlob = baked.blob;
+    workingMime = baked.mimeType;
   }
 
-  onProgress(4, 'Cargando motor de conversión multimedia...');
+  const isSourceWebm = workingMime.includes('webm');
+  const isSourceMp4 = workingMime.includes('mp4');
+
+  // Instant zero-reencode download when format natively matches recorded/baked stream & high quality selected
+  if (quality === 'high' && ((format === 'webm' && isSourceWebm) || (format === 'mp4' && isSourceMp4))) {
+    onProgress(100, shouldBurnSubtitles ? 'Subtítulos incrustados y archivo listo' : 'Descarga directa lista');
+    return { blob: workingBlob, filename, directCopy: !shouldBurnSubtitles };
+  }
+
+  const offset = shouldBurnSubtitles ? 46 : 4;
+  const span = shouldBurnSubtitles ? 52 : 92;
+
+  onProgress(offset, 'Cargando motor de conversión multimedia...');
   const ffmpeg = await getFFmpeg();
 
   const progressHandler = ({ progress }: { progress: number }) => {
-    const pct = Math.max(8, Math.min(98, Math.round(progress * 100)));
+    const pct = Math.max(offset + 2, Math.min(98, Math.round(offset + progress * span)));
     onProgress(pct, `Codificando a ${formatMeta.label}...`);
   };
   ffmpeg.on('progress', progressHandler);
@@ -142,8 +321,8 @@ export async function exportTakeToFormat(
   const outputName = `output.${formatMeta.extension}`;
 
   try {
-    onProgress(8, 'Preparando pista de vídeo...');
-    const fileData = await fetchFile(take.blob);
+    onProgress(offset + 2, 'Preparando pista de vídeo...');
+    const fileData = await fetchFile(workingBlob);
     await ffmpeg.writeFile(inputName, fileData);
 
     const crf = quality === 'high' ? '18' : quality === 'balanced' ? '23' : '28';

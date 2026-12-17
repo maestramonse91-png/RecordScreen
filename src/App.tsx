@@ -15,10 +15,17 @@ import type {
   RecordingFps,
   RecordingQuality,
   RecordingStatus,
+  SubtitleSegment,
+  SubtitleStyleConfig,
 } from './types/studio';
 import { StudioAudioMixer } from './utils/audioMixer';
 import { buildMaskPath, getEffectiveAspect } from './utils/canvasMask';
 import { pickBestRecorderMimeType } from './utils/exporter';
+import {
+  LiveSpeechDictation,
+  transcribeBlobWithLocalWhisper,
+} from './utils/speechTranscriber';
+import { DEFAULT_SUBTITLE_STYLE } from './utils/subtitleRenderer';
 
 function makeEven(n: number): number {
   const rounded = Math.round(n);
@@ -96,6 +103,18 @@ export default function App() {
   const [takes, setTakes] = useState<RecordedTake[]>([]);
   const [selectedTakeId, setSelectedTakeId] = useState<string | null>(null);
 
+  // Subtitles state (pre-recording config + live non-destructive preview)
+  const [subtitleStyle, setSubtitleStyle] = useState<SubtitleStyleConfig>(
+    DEFAULT_SUBTITLE_STYLE
+  );
+  const [isSubtitleTabOpen, setIsSubtitleTabOpen] = useState(false);
+  const [sampleSubtitleText, setSampleSubtitleText] = useState(
+    'Así lucirán tus subtítulos al exportar'
+  );
+  const [liveSubtitleText, setLiveSubtitleText] = useState('');
+  const [isTestingDictation, setIsTestingDictation] = useState(false);
+  const [autoWhisperStatus, setAutoWhisperStatus] = useState<string | null>(null);
+
   // Refs for media elements, streams, mixer, canvas & recorder
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const screenVideoRef = useRef<HTMLVideoElement | null>(null);
@@ -109,6 +128,11 @@ export default function App() {
   const mixerRef = useRef<StudioAudioMixer | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const chunksRef = useRef<BlobPart[]>([]);
+
+  const dictationRef = useRef<LiveSpeechDictation | null>(null);
+  const recordedSubtitlesRef = useRef<SubtitleSegment[]>([]);
+  const liveClearTimerRef = useRef<number | null>(null);
+  const latestInterimRef = useRef('');
 
   const countdownTimerRef = useRef<number | null>(null);
   const elapsedTimerRef = useRef<number | null>(null);
@@ -732,11 +756,63 @@ export default function App() {
     };
   }, [drawFrame, fps]);
 
+  const stopDictation = useCallback(() => {
+    if (liveClearTimerRef.current !== null) {
+      window.clearTimeout(liveClearTimerRef.current);
+      liveClearTimerRef.current = null;
+    }
+    dictationRef.current?.stop();
+    dictationRef.current = null;
+    setIsTestingDictation(false);
+    setLiveSubtitleText('');
+    latestInterimRef.current = '';
+  }, []);
+
+  const handleToggleTestDictation = useCallback(() => {
+    if (isTestingDictation) {
+      stopDictation();
+      return;
+    }
+    if (recordingStatus !== 'idle') return;
+
+    const startedAt = performance.now();
+    const dict = new LiveSpeechDictation({
+      getElapsedMs: () => performance.now() - startedAt,
+      onInterimText: (txt) => {
+        latestInterimRef.current = txt;
+        if (txt) {
+          if (liveClearTimerRef.current !== null) {
+            window.clearTimeout(liveClearTimerRef.current);
+          }
+          setLiveSubtitleText(txt);
+        }
+      },
+      onSegmentsAdded: (segs) => {
+        const last = segs[segs.length - 1];
+        if (last) {
+          setLiveSubtitleText(last.text);
+          if (liveClearTimerRef.current !== null) {
+            window.clearTimeout(liveClearTimerRef.current);
+          }
+          liveClearTimerRef.current = window.setTimeout(() => {
+            setLiveSubtitleText('');
+          }, 2200);
+        }
+      },
+      onError: (msg) => setErrorMessage(msg),
+      onStateChange: (active) => setIsTestingDictation(active),
+    });
+
+    dictationRef.current = dict;
+    dict.start(subtitleStyle.language);
+  }, [isTestingDictation, recordingStatus, stopDictation, subtitleStyle.language]);
+
   // Begin actual MediaRecorder capture
   const beginMediaRecording = useCallback(async () => {
     const canvas = canvasRef.current;
     if (!canvas) return;
 
+    stopDictation();
     setIsEditingCrop(false);
     await mixerRef.current?.resume();
 
@@ -760,9 +836,11 @@ export default function App() {
     try {
       const recorder = new MediaRecorder(combinedStream, options);
       chunksRef.current = [];
+      recordedSubtitlesRef.current = [];
 
       const recWidth = canvasDimRef.current.width;
       const recHeight = canvasDimRef.current.height;
+      const snapshotSubtitleStyle: SubtitleStyleConfig = { ...subtitleStyle };
 
       recorder.ondataavailable = (e) => {
         if (e.data && e.data.size > 0) {
@@ -775,17 +853,35 @@ export default function App() {
           window.clearInterval(elapsedTimerRef.current);
           elapsedTimerRef.current = null;
         }
+
+        const totalDuration = accumulatedMsRef.current;
+        const danglingInterim = latestInterimRef.current.trim();
+        stopDictation();
+
+        if (danglingInterim && snapshotSubtitleStyle.enabled && snapshotSubtitleStyle.engine === 'webspeech') {
+          const endMs = Math.max(800, Math.round(totalDuration));
+          const startMs = Math.max(0, endMs - Math.max(1000, danglingInterim.split(/\s+/).length * 320));
+          recordedSubtitlesRef.current.push({
+            id: `seg-end-${Date.now()}`,
+            startMs,
+            endMs,
+            text: danglingInterim,
+          });
+        }
+
         const finalMime = recorder.mimeType || mimeType || 'video/webm';
         const blob = new Blob(chunksRef.current, { type: finalMime });
         const url = URL.createObjectURL(blob);
-        const totalDuration = accumulatedMsRef.current;
 
         const now = new Date();
         const pad = (n: number) => String(n).padStart(2, '0');
         const takeTitle = `Grabación ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+        const takeId = `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+
+        const initialSubtitles = [...recordedSubtitlesRef.current];
 
         const newTake: RecordedTake = {
-          id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          id: takeId,
           title: takeTitle,
           blob,
           url,
@@ -795,6 +891,8 @@ export default function App() {
           height: recHeight,
           createdAt: Date.now(),
           hasAudio,
+          subtitles: initialSubtitles,
+          subtitleStyle: snapshotSubtitleStyle,
         };
 
         setTakes((prev) => [newTake, ...prev]);
@@ -803,6 +901,33 @@ export default function App() {
         setElapsedMs(0);
         accumulatedMsRef.current = 0;
         setActiveTab('library');
+
+        // If Whisper local engine was selected before recording, transcribe automatically in browser
+        if (
+          snapshotSubtitleStyle.enabled &&
+          snapshotSubtitleStyle.engine === 'whisper-local' &&
+          hasAudio
+        ) {
+          setAutoWhisperStatus('Transcribiendo con Whisper local en el navegador...');
+          void transcribeBlobWithLocalWhisper(
+            blob,
+            snapshotSubtitleStyle.language,
+            (pct, stage) => {
+              setAutoWhisperStatus(`${stage} (${pct}%)`);
+            }
+          )
+            .then((segments) => {
+              setTakes((prev) =>
+                prev.map((t) =>
+                  t.id === takeId ? { ...t, subtitles: segments } : t
+                )
+              );
+              setAutoWhisperStatus(null);
+            })
+            .catch(() => {
+              setAutoWhisperStatus(null);
+            });
+        }
       };
 
       recorderRef.current = recorder;
@@ -813,16 +938,53 @@ export default function App() {
       recorder.start(500);
       setRecordingStatus('recording');
 
+      if (subtitleStyle.enabled && subtitleStyle.engine === 'webspeech') {
+        const dict = new LiveSpeechDictation({
+          getElapsedMs: () =>
+            accumulatedMsRef.current +
+            (recordingStatusRef.current === 'recording'
+              ? performance.now() - segmentStartRef.current
+              : 0),
+          isPaused: () => recordingStatusRef.current !== 'recording',
+          onInterimText: (txt) => {
+            latestInterimRef.current = txt;
+            if (txt) {
+              if (liveClearTimerRef.current !== null) {
+                window.clearTimeout(liveClearTimerRef.current);
+              }
+              setLiveSubtitleText(txt);
+            }
+          },
+          onSegmentsAdded: (segs) => {
+            recordedSubtitlesRef.current.push(...segs);
+            const last = segs[segs.length - 1];
+            if (last) {
+              setLiveSubtitleText(last.text);
+              if (liveClearTimerRef.current !== null) {
+                window.clearTimeout(liveClearTimerRef.current);
+              }
+              liveClearTimerRef.current = window.setTimeout(() => {
+                setLiveSubtitleText('');
+              }, 2400);
+            }
+          },
+          onError: (msg) => setErrorMessage(msg),
+        });
+        dictationRef.current = dict;
+        dict.start(subtitleStyle.language);
+      }
+
       elapsedTimerRef.current = window.setInterval(() => {
         if (recordingStatusRef.current === 'recording') {
           setElapsedMs(accumulatedMsRef.current + (performance.now() - segmentStartRef.current));
         }
       }, 150);
     } catch {
+      stopDictation();
       setErrorMessage('No se pudo inicializar el grabador de vídeo en este navegador.');
       setRecordingStatus('idle');
     }
-  }, [drawFrame, fps, quality]);
+  }, [drawFrame, fps, quality, stopDictation, subtitleStyle]);
 
   const handleStartRecording = useCallback(() => {
     if (recordingStatus !== 'idle') return;
@@ -921,6 +1083,29 @@ export default function App() {
     setTakes((prev) => prev.map((t) => (t.id === id ? { ...t, title } : t)));
   }, []);
 
+  const handleUpdateTakeSubtitles = useCallback(
+    (id: string, subtitles: SubtitleSegment[]) => {
+      setTakes((prev) =>
+        prev.map((t) => (t.id === id ? { ...t, subtitles } : t))
+      );
+    },
+    []
+  );
+
+  const handleUpdateTakeSubtitleStyle = useCallback(
+    (
+      id: string,
+      updater: (prev: SubtitleStyleConfig) => SubtitleStyleConfig
+    ) => {
+      setTakes((prev) =>
+        prev.map((t) =>
+          t.id === id ? { ...t, subtitleStyle: updater(t.subtitleStyle) } : t
+        )
+      );
+    },
+    []
+  );
+
   const canRecord = hasScreen || (cameraConfig.enabled && hasCamera);
 
   return (
@@ -992,6 +1177,12 @@ export default function App() {
         </div>
       )}
 
+      {autoWhisperStatus && (
+        <div className="shrink-0 bg-blue-950/60 border-b border-blue-500/30 px-6 py-2 text-xs text-blue-200 flex items-center justify-between">
+          <span>{autoWhisperStatus}</span>
+        </div>
+      )}
+
       {activeTab === 'studio' ? (
         <main className="flex-1 min-h-0 flex flex-col lg:flex-row">
           {/* Center Stage + Bottom Transport */}
@@ -1020,6 +1211,10 @@ export default function App() {
               onSetEditingCrop={setIsEditingCrop}
               recordingStatus={recordingStatus}
               countdownSeconds={countdownSeconds}
+              subtitleStyle={subtitleStyle}
+              liveSubtitleText={liveSubtitleText}
+              showSampleSubtitle={isSubtitleTabOpen}
+              sampleSubtitleText={sampleSubtitleText}
             />
 
             <TransportBar
@@ -1066,6 +1261,13 @@ export default function App() {
             canvasWidth={canvasWidth}
             canvasHeight={canvasHeight}
             recordingStatus={recordingStatus}
+            subtitleStyle={subtitleStyle}
+            onChangeSubtitleStyle={setSubtitleStyle}
+            isTestingDictation={isTestingDictation}
+            onToggleTestDictation={handleToggleTestDictation}
+            sampleSubtitleText={sampleSubtitleText}
+            onChangeSampleSubtitleText={setSampleSubtitleText}
+            onSubtitleTabChange={setIsSubtitleTabOpen}
           />
         </main>
       ) : (
@@ -1074,6 +1276,8 @@ export default function App() {
           selectedTakeId={selectedTakeId}
           onSelectTake={setSelectedTakeId}
           onRenameTake={handleRenameTake}
+          onUpdateTakeSubtitles={handleUpdateTakeSubtitles}
+          onUpdateTakeSubtitleStyle={handleUpdateTakeSubtitleStyle}
           onDeleteTake={handleDeleteTake}
           onBackToStudio={() => setActiveTab('studio')}
         />

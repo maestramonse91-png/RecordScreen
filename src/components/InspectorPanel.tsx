@@ -17,8 +17,10 @@ import type {
   MaskShape,
   MediaDeviceOption,
   RecordingStatus,
+  SubtitleStyleConfig,
 } from '../types/studio';
 import { buildMaskSvgPath, getEffectiveAspect } from '../utils/canvasMask';
+import { SubtitleStyleControls } from './SubtitleStyleControls';
 
 interface InspectorPanelProps {
   captureMode: CaptureMode;
@@ -44,6 +46,13 @@ interface InspectorPanelProps {
   canvasWidth: number;
   canvasHeight: number;
   recordingStatus: RecordingStatus;
+  subtitleStyle: SubtitleStyleConfig;
+  onChangeSubtitleStyle: (updater: (prev: SubtitleStyleConfig) => SubtitleStyleConfig) => void;
+  isTestingDictation: boolean;
+  onToggleTestDictation: () => void;
+  sampleSubtitleText: string;
+  onChangeSampleSubtitleText: (text: string) => void;
+  onSubtitleTabChange?: (isSubtitlesTab: boolean) => void;
 }
 
 const MASK_OPTIONS: Array<{ id: MaskShape; label: string }> = [
@@ -91,10 +100,22 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   canvasWidth,
   canvasHeight,
   recordingStatus,
+  subtitleStyle,
+  onChangeSubtitleStyle,
+  isTestingDictation,
+  onToggleTestDictation,
+  sampleSubtitleText,
+  onChangeSampleSubtitleText,
+  onSubtitleTabChange,
 }) => {
-  const [tab, setTab] = useState<'sources' | 'camera'>('sources');
+  const [tab, setTab] = useState<'sources' | 'camera' | 'subtitles'>('sources');
   const bgFileRef = React.useRef<HTMLInputElement | null>(null);
   const isBusy = recordingStatus !== 'idle';
+
+  const selectTab = (next: 'sources' | 'camera' | 'subtitles') => {
+    setTab(next);
+    onSubtitleTabChange?.(next === 'subtitles');
+  };
 
   const snapCamera = (pos: 'tl' | 'tr' | 'center' | 'bl' | 'br') => {
     const margin = 0.03;
@@ -126,25 +147,36 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
       <div className="h-12 shrink-0 border-b border-white/[0.08] px-3 flex items-center gap-1">
         <button
           type="button"
-          onClick={() => setTab('sources')}
+          onClick={() => selectTab('sources')}
           className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
             tab === 'sources'
               ? 'bg-white/[0.10] text-white'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Fuentes y Audio
+          Fuentes
         </button>
         <button
           type="button"
-          onClick={() => setTab('camera')}
+          onClick={() => selectTab('camera')}
           className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
             tab === 'camera'
               ? 'bg-white/[0.10] text-white'
               : 'text-slate-400 hover:text-slate-200'
           }`}
         >
-          Cámara y Máscara
+          Cámara
+        </button>
+        <button
+          type="button"
+          onClick={() => selectTab('subtitles')}
+          className={`flex-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+            tab === 'subtitles'
+              ? 'bg-white/[0.10] text-white'
+              : 'text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          Subtítulos
         </button>
       </div>
 
@@ -507,7 +539,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </div>
             </section>
           </>
-        ) : (
+        ) : tab === 'camera' ? (
           <>
             {/* Camera Mask Shape Grid */}
             <section className="p-5 space-y-3.5">
@@ -884,6 +916,16 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
               </p>
             </section>
           </>
+        ) : (
+          <SubtitleStyleControls
+            styleConfig={subtitleStyle}
+            onChange={onChangeSubtitleStyle}
+            showCaptureOptions
+            isTestingDictation={isTestingDictation}
+            onToggleTestDictation={onToggleTestDictation}
+            samplePreviewText={sampleSubtitleText}
+            onChangeSamplePreviewText={onChangeSampleSubtitleText}
+          />
         )}
       </div>
     </aside>

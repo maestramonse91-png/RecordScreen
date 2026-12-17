@@ -15,8 +15,10 @@ import type {
   CropRect,
   RecordingFps,
   RecordingStatus,
+  SubtitleStyleConfig,
 } from '../types/studio';
 import { getEffectiveAspect } from '../utils/canvasMask';
+import { renderSubtitlesOnCanvas } from '../utils/subtitleRenderer';
 
 interface StageViewportProps {
   canvasRef: React.RefObject<HTMLCanvasElement | null>;
@@ -40,6 +42,10 @@ interface StageViewportProps {
   onSetEditingCrop: (editing: boolean) => void;
   recordingStatus: RecordingStatus;
   countdownSeconds: number;
+  subtitleStyle: SubtitleStyleConfig;
+  liveSubtitleText: string;
+  showSampleSubtitle: boolean;
+  sampleSubtitleText: string;
 }
 
 type DragType =
@@ -90,9 +96,14 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   onSetEditingCrop,
   recordingStatus,
   countdownSeconds,
+  subtitleStyle,
+  liveSubtitleText,
+  showSampleSubtitle,
+  sampleSubtitleText,
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageBoxRef = useRef<HTMLDivElement | null>(null);
+  const subtitleOverlayRef = useRef<HTMLCanvasElement | null>(null);
   const bgInputRef = useRef<HTMLInputElement | null>(null);
   const [boxSize, setBoxSize] = useState<{ width: number; height: number }>({
     width: 960,
@@ -100,6 +111,54 @@ export const StageViewport: React.FC<StageViewportProps> = ({
   });
   const [dragState, setDragState] = useState<DragType | null>(null);
   const [hoverCam, setHoverCam] = useState(false);
+
+  // Render live subtitle overlay preview (never baked into the recorded canvasRef)
+  useEffect(() => {
+    const overlay = subtitleOverlayRef.current;
+    if (!overlay) return;
+    if (overlay.width !== canvasWidth || overlay.height !== canvasHeight) {
+      overlay.width = canvasWidth;
+      overlay.height = canvasHeight;
+    }
+
+    const previewText =
+      liveSubtitleText.trim() ||
+      (showSampleSubtitle && subtitleStyle.enabled ? sampleSubtitleText.trim() : '');
+
+    let rafId = 0;
+    const drawOverlay = () => {
+      const ctx = overlay.getContext('2d');
+      if (!ctx) return;
+      ctx.clearRect(0, 0, canvasWidth, canvasHeight);
+      if (subtitleStyle.enabled && previewText && !isEditingCrop) {
+        renderSubtitlesOnCanvas(
+          ctx,
+          canvasWidth,
+          canvasHeight,
+          [],
+          0,
+          subtitleStyle,
+          previewText
+        );
+      }
+      if (subtitleStyle.enabled && previewText && subtitleStyle.animation === 'karaoke') {
+        rafId = window.requestAnimationFrame(drawOverlay);
+      }
+    };
+
+    drawOverlay();
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [
+    canvasWidth,
+    canvasHeight,
+    subtitleStyle,
+    liveSubtitleText,
+    showSampleSubtitle,
+    sampleSubtitleText,
+    isEditingCrop,
+  ]);
 
   // Measure outer stage well to fit canvas cleanly at exact aspect ratio
   useEffect(() => {
@@ -346,6 +405,12 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           <canvas
             ref={canvasRef}
             className="block w-full h-full"
+          />
+
+          {/* Non-destructive Live Subtitle Preview Overlay */}
+          <canvas
+            ref={subtitleOverlayRef}
+            className="pointer-events-none absolute inset-0 w-full h-full"
           />
 
           {/* Interactive Camera Drag & Resize Overlay (hidden during crop-edit mode) */}

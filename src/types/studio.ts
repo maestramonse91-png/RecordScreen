@@ -56,6 +56,68 @@ export type ExportQuality = 'high' | 'balanced' | 'compact';
 
 export type RecordingStatus = 'idle' | 'countdown' | 'recording' | 'paused';
 
+export type TranscriptionEngine = 'webspeech' | 'whisper-local';
+export type SubtitlePositionPreset = 'top' | 'middle' | 'bottom' | 'custom';
+export type SubtitleAnimation =
+  | 'none'
+  | 'fade'
+  | 'pop'
+  | 'slide-up'
+  | 'typewriter'
+  | 'karaoke';
+export type SubtitleHighlightMode = 'none' | 'box' | 'pill-word' | 'underline-word';
+
+export interface SubtitleStyleConfig {
+  enabled: boolean;
+  engine: TranscriptionEngine;
+  language: string;
+  positionPreset: SubtitlePositionPreset;
+  positionY: number; // 8 to 92 (%)
+  positionX: number; // 15 to 85 (%)
+  maxWidthPct: number; // 40 to 95 (%)
+  align: 'left' | 'center' | 'right';
+  fontFamily: string;
+  fontSize: number; // base px at 1080p height (24..96)
+  fontWeight: '500' | '700' | '800';
+  italic: boolean;
+  uppercase: boolean;
+  letterSpacing: number; // -2 to 10 px
+  lineHeight: number; // 1.05 to 1.6
+  textColor: string;
+  gradientEnabled: boolean;
+  gradientColorStart: string;
+  gradientColorEnd: string;
+  gradientAngle: number; // 0 to 360 deg
+  outlineEnabled: boolean;
+  outlineColor: string;
+  outlineWidth: number; // 1 to 14 px
+  shadowEnabled: boolean;
+  shadowColor: string;
+  shadowBlur: number; // 0 to 30 px
+  shadowOffsetX: number; // -12 to 12 px
+  shadowOffsetY: number; // -12 to 12 px
+  effect3dEnabled: boolean;
+  effect3dDepth: number; // 2 to 14 px
+  effect3dColor: string;
+  effect3dAngle: number; // 0 to 360 deg
+  glowEnabled: boolean;
+  glowColor: string;
+  glowIntensity: number; // 4 to 36 px
+  highlightMode: SubtitleHighlightMode;
+  highlightBgColor: string;
+  highlightBgOpacity: number; // 0.1 to 1.0
+  highlightActiveColor: string;
+  highlightRadius: number; // 0 to 24 px
+  animation: SubtitleAnimation;
+}
+
+export interface SubtitleSegment {
+  id: string;
+  startMs: number;
+  endMs: number;
+  text: string;
+}
+
 export interface RecordedTake {
   id: string;
   title: string;
@@ -67,6 +129,8 @@ export interface RecordedTake {
   height: number;
   createdAt: number;
   hasAudio: boolean;
+  subtitles: SubtitleSegment[];
+  subtitleStyle: SubtitleStyleConfig;
 }
 
 export interface MediaDeviceOption {
