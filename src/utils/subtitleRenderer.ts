@@ -8,6 +8,7 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   positionY: 84,
   positionX: 50,
   maxWidthPct: 78,
+  maxLines: 2,
   align: 'center',
   fontFamily: 'Plus Jakarta Sans',
   fontSize: 48,
@@ -36,9 +37,9 @@ export const DEFAULT_SUBTITLE_STYLE: SubtitleStyleConfig = {
   glowEnabled: false,
   glowColor: '#3B82F6',
   glowIntensity: 18,
-  highlightMode: 'box',
+  highlightMode: 'none',
   highlightBgColor: '#090B0E',
-  highlightBgOpacity: 0.72,
+  highlightBgOpacity: 0,
   highlightActiveColor: '#2563EB',
   highlightRadius: 12,
   animation: 'pop',
@@ -90,9 +91,9 @@ export const SUBTITLE_PRESETS: Array<{
       shadowBlur: 12,
       effect3dEnabled: false,
       glowEnabled: false,
-      highlightMode: 'box',
+      highlightMode: 'none',
       highlightBgColor: '#090B0E',
-      highlightBgOpacity: 0.75,
+      highlightBgOpacity: 0,
       animation: 'pop',
     },
   },
@@ -120,6 +121,7 @@ export const SUBTITLE_PRESETS: Array<{
       shadowBlur: 14,
       glowEnabled: false,
       highlightMode: 'none',
+      highlightBgOpacity: 0,
       animation: 'pop',
     },
   },
@@ -141,6 +143,7 @@ export const SUBTITLE_PRESETS: Array<{
       shadowBlur: 10,
       glowEnabled: false,
       highlightMode: 'pill-word',
+      highlightBgOpacity: 0,
       highlightActiveColor: '#E11D48',
       highlightRadius: 10,
       animation: 'karaoke',
@@ -167,6 +170,7 @@ export const SUBTITLE_PRESETS: Array<{
       glowIntensity: 20,
       shadowEnabled: false,
       highlightMode: 'none',
+      highlightBgOpacity: 0,
       animation: 'slide-up',
     },
   },
@@ -186,7 +190,7 @@ export const SUBTITLE_PRESETS: Array<{
       shadowEnabled: true,
       shadowColor: '#000000',
       shadowBlur: 16,
-      highlightMode: 'box',
+      highlightMode: 'none',
       highlightBgColor: '#090B0E',
       highlightBgOpacity: 0.55,
       highlightRadius: 8,
@@ -384,7 +388,23 @@ export function renderSubtitlesOnCanvas(
     lines.push(currentLine);
   }
 
-  const lineMetrics = lines.map((line) => {
+  // Enforce configurable maxLines (default 2)
+  const maxLines = Math.max(1, Math.min(6, style.maxLines || 2));
+  let visibleLines = lines;
+  if (lines.length > maxLines) {
+    if (activeSeg) {
+      const dur = Math.max(120, activeSeg.endMs - activeSeg.startMs);
+      const localTime = Math.max(0, currentMs - activeSeg.startMs);
+      const progress = Math.min(0.9999, localTime / dur);
+      const totalPages = Math.ceil(lines.length / maxLines);
+      const pageIdx = Math.min(totalPages - 1, Math.floor(progress * totalPages));
+      visibleLines = lines.slice(pageIdx * maxLines, (pageIdx + 1) * maxLines);
+    } else {
+      visibleLines = lines.slice(-maxLines);
+    }
+  }
+
+  const lineMetrics = visibleLines.map((line) => {
     const totalW =
       line.reduce((acc, tk) => acc + tk.width, 0) +
       Math.max(0, line.length - 1) * spaceWidth;
@@ -393,7 +413,7 @@ export function renderSubtitlesOnCanvas(
 
   const maxBlockW = Math.max(...lineMetrics.map((m) => m.width));
   const lineStep = fontSizePx * style.lineHeight;
-  const blockH = lines.length * lineStep;
+  const blockH = visibleLines.length * lineStep;
 
   // Position anchor
   const presetY =
@@ -425,8 +445,8 @@ export function renderSubtitlesOnCanvas(
     Math.floor(wordProgress * wordsRaw.length)
   );
 
-  // Draw optional background box behind entire subtitle block
-  if (style.highlightMode === 'box') {
+  // Draw configurable background box (0% opacity = 100% transparent / no background)
+  if (style.highlightBgOpacity > 0.005) {
     const padX = fontSizePx * 0.48;
     const padY = fontSizePx * 0.28;
     const boxW = maxBlockW + padX * 2;

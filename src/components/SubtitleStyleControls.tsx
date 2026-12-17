@@ -288,6 +288,31 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
           />
         </div>
 
+        <div>
+          <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1.5">
+            <span>Máximo de filas</span>
+            <span className="font-mono tabular-nums text-slate-200">
+              {styleConfig.maxLines} {styleConfig.maxLines === 1 ? 'fila' : 'filas'}
+            </span>
+          </div>
+          <div className="grid grid-cols-5 gap-1 bg-white/[0.04] border border-white/[0.08] rounded-lg p-1">
+            {[1, 2, 3, 4, 5].map((n) => (
+              <button
+                key={n}
+                type="button"
+                onClick={() => update({ maxLines: n })}
+                className={`py-1 text-xs font-mono tabular-nums rounded-md transition-colors cursor-pointer ${
+                  styleConfig.maxLines === n
+                    ? 'bg-blue-600 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {n}
+              </button>
+            ))}
+          </div>
+        </div>
+
         <div className="flex items-center justify-between">
           <span className="text-[11px] text-slate-400">Alineación</span>
           <div className="flex items-center gap-1 bg-white/[0.04] border border-white/[0.08] rounded-md p-0.5">
@@ -473,7 +498,7 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
         ) : (
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
-              <label className="flex items-center justify-between gap-2 bg-white/[0.03] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300">
+              <label className="flex items-center justify-between gap-2 bg-white/[0.03] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 cursor-pointer">
                 <span>Inicio</span>
                 <input
                   type="color"
@@ -482,7 +507,7 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
                   className="w-6 h-6 rounded bg-transparent border-0 cursor-pointer"
                 />
               </label>
-              <label className="flex items-center justify-between gap-2 bg-white/[0.03] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300">
+              <label className="flex items-center justify-between gap-2 bg-white/[0.03] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 cursor-pointer">
                 <span>Fin</span>
                 <input
                   type="color"
@@ -513,105 +538,126 @@ export const SubtitleStyleControls: React.FC<SubtitleStyleControlsProps> = ({
         )}
       </section>
 
-      {/* Highlight / Fondo / Karaoke */}
-      <section className="p-5 space-y-3.5">
-        <h3 className="text-xs font-semibold text-slate-200">
-          Resaltado y fondo
-        </h3>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          {(
-            [
-              { id: 'none', label: 'Sin fondo' },
-              { id: 'box', label: 'Caja fondo' },
-              { id: 'pill-word', label: 'Píldora palabra' },
-              { id: 'underline-word', label: 'Subrayado activo' },
-            ] as Array<{ id: SubtitleHighlightMode; label: string }>
-          ).map((mode) => (
-            <button
-              key={mode.id}
-              type="button"
-              onClick={() => update({ highlightMode: mode.id })}
-              className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
-                styleConfig.highlightMode === mode.id
-                  ? 'bg-blue-600/20 border-blue-500 text-white'
-                  : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {mode.label}
-            </button>
-          ))}
+      {/* Fondo y Resaltado por palabra */}
+      <section className="p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-slate-200">
+            Fondo de subtítulos
+          </h3>
+          <button
+            type="button"
+            onClick={() =>
+              update({
+                highlightBgOpacity: styleConfig.highlightBgOpacity > 0.01 ? 0 : 0.72,
+              })
+            }
+            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+              styleConfig.highlightBgOpacity > 0.01
+                ? 'bg-blue-600/20 text-blue-300 border border-blue-500/40'
+                : 'bg-white/[0.06] text-slate-400 border border-white/[0.08]'
+            }`}
+          >
+            {styleConfig.highlightBgOpacity > 0.01 ? 'Con fondo' : 'Transparente'}
+          </button>
         </div>
 
-        {styleConfig.highlightMode === 'box' && (
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] text-slate-400">Color de caja</span>
+        <div className="space-y-2.5">
+          <div>
+            <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+              <span>Opacidad del fondo (0% = sin fondo)</span>
+              <span className="font-mono tabular-nums text-slate-200">
+                {Math.round(styleConfig.highlightBgOpacity * 100)}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={1}
+              step={0.05}
+              value={styleConfig.highlightBgOpacity}
+              onChange={(e) =>
+                update({ highlightBgOpacity: parseFloat(e.target.value) })
+              }
+              className="w-full studio-slider"
+            />
+          </div>
+
+          {styleConfig.highlightBgOpacity > 0.01 && (
+            <>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-slate-400">Color de fondo</span>
+                <input
+                  type="color"
+                  value={styleConfig.highlightBgColor}
+                  onChange={(e) => update({ highlightBgColor: e.target.value })}
+                  className="w-7 h-7 rounded bg-transparent border border-white/15 cursor-pointer"
+                />
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
+                  <span>Redondez del fondo</span>
+                  <span className="font-mono tabular-nums text-slate-200">
+                    {styleConfig.highlightRadius} px
+                  </span>
+                </div>
+                <input
+                  type="range"
+                  min={0}
+                  max={24}
+                  step={1}
+                  value={styleConfig.highlightRadius}
+                  onChange={(e) =>
+                    update({ highlightRadius: parseInt(e.target.value, 10) })
+                  }
+                  className="w-full studio-slider"
+                />
+              </div>
+            </>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+          <span className="block text-xs font-semibold text-slate-200">
+            Resaltado por palabra
+          </span>
+          <div className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { id: 'none', label: 'Ninguno' },
+                { id: 'pill-word', label: 'Píldora' },
+                { id: 'underline-word', label: 'Subrayado' },
+              ] as Array<{ id: SubtitleHighlightMode; label: string }>
+            ).map((mode) => (
+              <button
+                key={mode.id}
+                type="button"
+                onClick={() => update({ highlightMode: mode.id })}
+                className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-colors cursor-pointer ${
+                  styleConfig.highlightMode === mode.id
+                    ? 'bg-blue-600/20 border-blue-500 text-white'
+                    : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {mode.label}
+              </button>
+            ))}
+          </div>
+
+          {(styleConfig.highlightMode === 'pill-word' ||
+            styleConfig.highlightMode === 'underline-word' ||
+            styleConfig.animation === 'karaoke') && (
+            <div className="flex items-center justify-between gap-2 pt-1">
+              <span className="text-[11px] text-slate-400">Color palabra activa</span>
               <input
                 type="color"
-                value={styleConfig.highlightBgColor}
-                onChange={(e) => update({ highlightBgColor: e.target.value })}
+                value={styleConfig.highlightActiveColor}
+                onChange={(e) => update({ highlightActiveColor: e.target.value })}
                 className="w-7 h-7 rounded bg-transparent border border-white/15 cursor-pointer"
               />
             </div>
-            <div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                <span>Opacidad de fondo</span>
-                <span className="font-mono tabular-nums text-slate-200">
-                  {Math.round(styleConfig.highlightBgOpacity * 100)}%
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0.1}
-                max={1}
-                step={0.05}
-                value={styleConfig.highlightBgOpacity}
-                onChange={(e) =>
-                  update({ highlightBgOpacity: parseFloat(e.target.value) })
-                }
-                className="w-full studio-slider"
-              />
-            </div>
-          </div>
-        )}
-
-        {(styleConfig.highlightMode === 'pill-word' ||
-          styleConfig.highlightMode === 'underline-word' ||
-          styleConfig.animation === 'karaoke') && (
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] text-slate-400">Color palabra activa</span>
-            <input
-              type="color"
-              value={styleConfig.highlightActiveColor}
-              onChange={(e) => update({ highlightActiveColor: e.target.value })}
-              className="w-7 h-7 rounded bg-transparent border border-white/15 cursor-pointer"
-            />
-          </div>
-        )}
-
-        {styleConfig.highlightMode !== 'none' &&
-          styleConfig.highlightMode !== 'underline-word' && (
-            <div>
-              <div className="flex items-center justify-between text-[11px] text-slate-400 mb-1">
-                <span>Redondez del resaltado</span>
-                <span className="font-mono tabular-nums text-slate-200">
-                  {styleConfig.highlightRadius} px
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={24}
-                step={1}
-                value={styleConfig.highlightRadius}
-                onChange={(e) =>
-                  update({ highlightRadius: parseInt(e.target.value, 10) })
-                }
-                className="w-full studio-slider"
-              />
-            </div>
           )}
+        </div>
       </section>
 
       {/* Text Effects: Outline, Shadow, 3D, Glow */}

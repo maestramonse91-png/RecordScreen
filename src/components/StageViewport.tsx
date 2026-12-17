@@ -410,7 +410,7 @@ export const StageViewport: React.FC<StageViewportProps> = ({
           {/* Non-destructive Live Subtitle Preview Overlay */}
           <canvas
             ref={subtitleOverlayRef}
-            className="pointer-events-none absolute inset-0 w-full h-full"
+            className="pointer-events-none absolute inset-0 z-20 w-full h-full"
           />
 
           {/* Interactive Camera Drag & Resize Overlay (hidden during crop-edit mode) */}

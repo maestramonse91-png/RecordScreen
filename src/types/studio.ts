@@ -75,6 +75,7 @@ export interface SubtitleStyleConfig {
   positionY: number; // 8 to 92 (%)
   positionX: number; // 15 to 85 (%)
   maxWidthPct: number; // 40 to 95 (%)
+  maxLines: number; // 1 to 6 lines
   align: 'left' | 'center' | 'right';
   fontFamily: string;
   fontSize: number; // base px at 1080p height (24..96)

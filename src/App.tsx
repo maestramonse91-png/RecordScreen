@@ -109,7 +109,7 @@ export default function App() {
   );
   const [isSubtitleTabOpen, setIsSubtitleTabOpen] = useState(false);
   const [sampleSubtitleText, setSampleSubtitleText] = useState(
-    'Así lucirán tus subtítulos al exportar'
+    'Así lucirán tus subtítulos en la grabación y podrás editarlos antes de exportar'
   );
   const [liveSubtitleText, setLiveSubtitleText] = useState('');
   const [isTestingDictation, setIsTestingDictation] = useState(false);
